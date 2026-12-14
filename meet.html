@@ -12,7 +12,7 @@ main{max-width:460px;margin:auto;padding:32px 20px}
 h1{font-size:2.6rem;margin:0;letter-spacing:-.03em}
 p{color:var(--mut)}
 label{display:block;margin:12px 0}
-select,input[type=text]{width:100%;padding:10px;border:0;border-radius:6px;background:var(--card);color:var(--tx);font:inherit;margin-top:4px}
+select,input[type=text],input[type=email],input[type=password]{width:100%;padding:10px;border:0;border-radius:6px;background:var(--card);color:var(--tx);font:inherit;margin-top:4px}
 input[type=range]{width:100%}
 button{width:100%;padding:14px;margin-top:10px;border:0;border-radius:8px;background:var(--go);color:#14213d;font:700 1rem system-ui;cursor:pointer}
 button.sec{background:var(--card);color:var(--tx)}
@@ -28,6 +28,13 @@ button.off{background:var(--off)}
 <main>
 <h1>MeetLive</h1>
 <p>Sala de voz para duas pessoas. Usem fone de ouvido.</p>
+<div id="login">
+  <label>Usuário<input type="text" id="usuario" autocomplete="username" autocapitalize="none"></label>
+  <label>Senha<input type="password" id="senha" autocomplete="current-password"></label>
+  <button id="entrar">Fazer login</button>
+  <p id="aviso" role="alert"></p>
+</div>
+<div id="app" hidden>
 <div id="status" role="status">Escolha o microfone e entre.</div>
 
 <label>Microfone<select id="mic"></select></label>
@@ -46,6 +53,8 @@ button.off{background:var(--off)}
   <label id="outL">Saída de som<select id="out"></select></label>
   <button id="mute">Silenciar meu mic</button>
   <button class="sec" onclick="location.href=location.pathname">Sair</button>
+</div>
+<button class="sec" id="logout">Sair da conta</button>
 </div>
 <audio id="remote" autoplay></audio>
 </main>
@@ -142,6 +151,26 @@ $('mute').onclick=()=>{
 $('vol').oninput=e=>$('remote').volume=e.target.value;
 $('out').onchange=e=>$('remote').setSinkId(e.target.value).catch(()=>say('Não consegui trocar a saída.'));
 onhashchange=()=>location.reload();
+
+// Login: preencha as duas linhas abaixo
+const SUPABASE_URL='COLE_A_URL_AQUI';
+const SUPABASE_KEY='COLE_A_CHAVE_PUBLICAVEL_AQUI';
+const mostrar=ok=>{$('login').hidden=ok;$('app').hidden=!ok};
+try{mostrar(sessionStorage.getItem('logado')==='1')}catch(e){}
+$('entrar').onclick=async()=>{
+  if(!SUPABASE_URL.startsWith('https://'))return $('aviso').textContent='Falta configurar o Supabase no meet.html.';
+  $('aviso').textContent='Entrando…';
+  try{
+    const r=await fetch(SUPABASE_URL.replace(/\/$/,'')+'/rest/v1/rpc/entrar',{method:'POST',
+      headers:{apikey:SUPABASE_KEY,'Content-Type':'application/json'},
+      body:JSON.stringify({p_usuario:$('usuario').value.trim(),p_senha:$('senha').value})});
+    if(!r.ok)throw new Error(r.status);
+    if(await r.json()!==true)return $('aviso').textContent='Usuário ou senha incorretos.';
+    try{sessionStorage.setItem('logado','1')}catch(e){}
+    $('senha').value='';$('aviso').textContent='';mostrar(true);
+  }catch(e){$('aviso').textContent='Não consegui falar com o banco ('+e.message+').'}
+};
+$('logout').onclick=()=>{try{sessionStorage.removeItem('logado')}catch(e){}location.reload()};
 </script>
 </body>
 </html>
