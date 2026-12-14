@@ -51,6 +51,8 @@ button.off{background:var(--off)}
   <label>A outra pessoa<div class="meter"><i id="m2"></i></div></label>
   <label>Volume da outra pessoa<input type="range" id="vol" min="0" max="1" step="0.01" value="1"></label>
   <label id="outL">Saída de som<select id="out"></select></label>
+  <video id="tela" autoplay playsinline muted controls hidden style="width:100%;margin-top:10px;background:#000;border-radius:8px"></video>
+  <button class="sec" id="share_tela">Transmitir minha tela</button>
   <button id="mute">Silenciar meu mic</button>
   <button class="sec" onclick="location.href=location.pathname">Sair</button>
 </div>
@@ -105,7 +107,7 @@ function ligar(call){
     $('remote').srcObject=s;$('remote').play().catch(()=>say('Clique na página para liberar o som.'));
     medir(s,'m2');say('Conectados. Pode falar.');
   });
-  const fim=()=>{if(atual===call){atual=null;say(sala?'Ligação encerrada. Recarregue para voltar.':'A pessoa saiu. Esperando outra.')}};
+  const fim=()=>{if(atual===call){parar();$('tela').hidden=true;atual=null;say(sala?'Ligação encerrada. Recarregue para voltar.':'A pessoa saiu. Esperando outra.')}};
   call.on('close',fim);call.on('error',fim);
   call.peerConnection.addEventListener('connectionstatechange',()=>{
     if(['failed','closed','disconnected'].includes(call.peerConnection.connectionState))say('Conexão instável ou perdida. Se não voltar, recarreguem.');
@@ -136,10 +138,54 @@ $('join').onclick=async()=>{
     else{$('link').value=novo;say('Sala criada. Mande o código.')}
   });
   peer.on('call',c=>{
+    if(c.metadata?.tela)return verTela(c);
     if(sala||atual)return c.close();
     c.answer(stream,{sdpTransform:hifi});ligar(c);
   });
+  peer.on('connection',d=>d.on('data',v=>{if(v==='fim-tela'&&d.peer===atual?.peer)$('tela').hidden=true}));
   peer.on('error',e=>say(e.type==='peer-unavailable'?'Sala não encontrada. Confira o código.':'Falha de conexão ('+e.type+'). Recarregue a página.'));
+};
+
+// Tela: ligação separada, só de vídeo
+let tela,envio;
+const BITRATE_TELA=15000000; // 15 Mbps; diminua se a live travar
+if(!navigator.mediaDevices?.getDisplayMedia)$('share_tela').hidden=true;
+function verTela(c){
+  if(c.peer!==atual?.peer)return c.close();
+  c.answer();
+  // pede o menor atraso possível na recepção
+  for(const rc of c.peerConnection.getReceivers()){
+    if('jitterBufferTarget' in rc)rc.jitterBufferTarget=0;
+    if('playoutDelayHint' in rc)rc.playoutDelayHint=0;
+  }
+  c.on('stream',s=>{$('tela').srcObject=s;$('tela').hidden=false;$('tela').play().catch(()=>{})});
+}
+function parar(){
+  if(!tela)return;
+  tela.getTracks().forEach(t=>t.stop());envio?.close();tela=null;
+  $('share_tela').textContent='Transmitir minha tela';
+}
+function pararEavisar(){
+  const id=atual?.peer;parar();
+  if(id){const d=peer.connect(id);d.on('open',()=>d.send('fim-tela'))}
+}
+$('share_tela').onclick=async()=>{
+  if(tela)return pararEavisar();
+  if(!atual)return say('Espere a outra pessoa entrar para transmitir.');
+  try{tela=await navigator.mediaDevices.getDisplayMedia({video:{width:{ideal:2560},height:{ideal:1440},frameRate:{ideal:60}},audio:false})}catch(e){return say('Transmissão de tela cancelada.')}
+  if(!atual)return parar();
+  const t=tela.getVideoTracks()[0];t.contentHint='motion';t.onended=pararEavisar;
+  envio=peer.call(atual.peer,tela,{metadata:{tela:true}});
+  $('share_tela').textContent='Parar de transmitir';
+  const pc=envio.peerConnection;
+  pc.addEventListener('connectionstatechange',()=>{
+    if(pc.connectionState!=='connected')return;
+    const sd=pc.getSenders()[0],p=sd.getParameters();
+    if(!p.encodings?.length)return;
+    Object.assign(p.encodings[0],{maxBitrate:BITRATE_TELA,maxFramerate:60,scaleResolutionDownBy:1});
+    p.degradationPreference='balanced';
+    sd.setParameters(p).catch(()=>{});
+  });
 };
 
 $('copy').onclick=()=>navigator.clipboard.writeText($('link').value).then(()=>say('Código copiado.')).catch(()=>$('link').select());
