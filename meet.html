@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MeetLive</title>
+<style>
+:root{color-scheme:dark;--bg:#14213d;--card:#1f3158;--tx:#f5f7ff;--mut:#aebbe0;--go:#ffd23f;--off:#ff6b6b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.5 system-ui,sans-serif}
+main{max-width:460px;margin:auto;padding:32px 20px}
+h1{font-size:2.6rem;margin:0;letter-spacing:-.03em}
+p{color:var(--mut)}
+label{display:block;margin:12px 0}
+select,input[type=text]{width:100%;padding:10px;border:0;border-radius:6px;background:var(--card);color:var(--tx);font:inherit;margin-top:4px}
+input[type=range]{width:100%}
+button{width:100%;padding:14px;margin-top:10px;border:0;border-radius:8px;background:var(--go);color:#14213d;font:700 1rem system-ui;cursor:pointer}
+button.sec{background:var(--card);color:var(--tx)}
+button.off{background:var(--off)}
+:focus-visible{outline:3px solid #fff;outline-offset:2px}
+.meter{height:18px;background:var(--card);border-radius:9px;overflow:hidden;margin:6px 0 14px}
+.meter i{display:block;height:100%;width:0;background:var(--go)}
+#status{font-weight:700;color:var(--tx)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>MeetLive</h1>
+<p>Sala de voz para duas pessoas. Usem fone de ouvido.</p>
+<div id="status" role="status">Escolha o microfone e entre.</div>
+
+<label>Microfone<select id="mic"></select></label>
+<label><input type="checkbox" id="echo" checked> Cancelar eco (desmarque só se os dois usam fone)</label>
+<label><input type="checkbox" id="noise"> Reduzir ruído (piora um pouco a fidelidade)</label>
+<label><input type="checkbox" id="agc"> Ajustar volume do mic sozinho</label>
+<label>Código da sala (deixe vazio para criar uma)<input type="text" id="code" maxlength="6" autocapitalize="characters" autocomplete="off"></label>
+<button id="join">Criar sala</button>
+
+<div id="room" hidden>
+  <div id="share"><label>Código para sua amiga<input type="text" id="link" readonly></label>
+  <button class="sec" id="copy">Copiar código</button></div>
+  <label>Você<div class="meter"><i id="m1"></i></div></label>
+  <label>A outra pessoa<div class="meter"><i id="m2"></i></div></label>
+  <label>Volume da outra pessoa<input type="range" id="vol" min="0" max="1" step="0.01" value="1"></label>
+  <label id="outL">Saída de som<select id="out"></select></label>
+  <button id="mute">Silenciar meu mic</button>
+  <button class="sec" onclick="location.href=location.pathname">Sair</button>
+</div>
+<audio id="remote" autoplay></audio>
+</main>
+
+<script src="peerjs.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+let sala=(new URLSearchParams(location.hash.slice(1)).get('sala')||'').toUpperCase();
+let stream,peer,atual,ctx;
+const rotulo=()=>$('join').textContent=$('code').value.trim()?'Entrar na sala':'Criar sala';
+$('code').value=sala;$('code').oninput=rotulo;rotulo();
+const say=t=>$('status').textContent=t;
+if(location.protocol==='file:')say('Para sua amiga entrar, publique este arquivo na internet primeiro.');
+
+// Opus em alta qualidade
+function hifi(sdp){
+  const m=sdp.match(/a=rtpmap:(\d+) opus\/48000/i);
+  if(!m)return sdp;
+  const extra='maxaveragebitrate=192000;stereo=1;sprop-stereo=1;useinbandfec=1;usedtx=0';
+  return sdp.replace(new RegExp('a=fmtp:'+m[1]+' ([^\\r\\n]*)'),(_,p)=>'a=fmtp:'+m[1]+' '+p+';'+extra);
+}
+
+async function lista(){
+  const d=await navigator.mediaDevices.enumerateDevices();
+  for(const[id,kind]of[['mic','audioinput'],['out','audiooutput']]){
+    const v=$(id).value;
+    $(id).replaceChildren(...d.filter(x=>x.kind===kind).map((x,i)=>new Option(x.label||'Dispositivo '+(i+1),x.deviceId)));
+    if(v)$(id).value=v;
+  }
+  if(!$('remote').setSinkId)$('outL').hidden=true;
+}
+lista().catch(()=>{});
+
+function medir(s,el){
+  const a=ctx.createAnalyser();a.fftSize=512;
+  ctx.createMediaStreamSource(s).connect(a);
+  const b=new Uint8Array(a.fftSize);
+  (function f(){a.getByteTimeDomainData(b);
+    let p=0;for(const v of b)p=Math.max(p,Math.abs(v-128));
+    $(el).style.width=Math.min(100,p*1.2)+'%';
+    requestAnimationFrame(f)})();
+}
+
+function ligar(call){
+  atual=call;
+  call.on('stream',s=>{
+    if(call.ouvindo)return;call.ouvindo=true;
+    $('remote').srcObject=s;$('remote').play().catch(()=>say('Clique na página para liberar o som.'));
+    medir(s,'m2');say('Conectados. Pode falar.');
+  });
+  const fim=()=>{if(atual===call){atual=null;say(sala?'Ligação encerrada. Recarregue para voltar.':'A pessoa saiu. Esperando outra.')}};
+  call.on('close',fim);call.on('error',fim);
+  call.peerConnection.addEventListener('connectionstatechange',()=>{
+    if(['failed','closed','disconnected'].includes(call.peerConnection.connectionState))say('Conexão instável ou perdida. Se não voltar, recarreguem.');
+    if(call.peerConnection.connectionState==='failed')fim();
+    if(call.peerConnection.connectionState==='connected'){
+      say('Conectados. Pode falar.');
+      const s=call.peerConnection.getSenders()[0],p=s.getParameters();
+      if(p.encodings?.length){p.encodings[0].maxBitrate=192000;s.setParameters(p).catch(()=>{})}
+    }
+  });
+}
+
+$('join').onclick=async()=>{
+  $('join').disabled=true;sala=$('code').value.trim().toUpperCase();
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({audio:{
+      deviceId:$('mic').value?{exact:$('mic').value}:undefined,
+      echoCancellation:$('echo').checked,noiseSuppression:$('noise').checked,
+      autoGainControl:$('agc').checked,sampleRate:48000,channelCount:2}});
+  }catch(e){$('join').disabled=false;return say('Não consegui usar o microfone. Libere a permissão no navegador.')}
+  ctx=new AudioContext();await lista();
+  $('join').hidden=true;$('code').parentElement.hidden=true;$('room').hidden=false;$('share').hidden=!!sala;
+  medir(stream,'m1');say('Conectando…');
+  const novo=Array.from(crypto.getRandomValues(new Uint8Array(6)),n=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[n%32]).join('');
+  peer=sala?new Peer():new Peer('meetlive-'+novo);
+  peer.on('open',id=>{
+    if(sala){ligar(peer.call('meetlive-'+sala,stream,{sdpTransform:hifi}));say('Chamando…')}
+    else{$('link').value=novo;say('Sala criada. Mande o código.')}
+  });
+  peer.on('call',c=>{
+    if(sala||atual)return c.close();
+    c.answer(stream,{sdpTransform:hifi});ligar(c);
+  });
+  peer.on('error',e=>say(e.type==='peer-unavailable'?'Sala não encontrada. Confira o código.':'Falha de conexão ('+e.type+'). Recarregue a página.'));
+};
+
+$('copy').onclick=()=>navigator.clipboard.writeText($('link').value).then(()=>say('Código copiado.')).catch(()=>$('link').select());
+$('mute').onclick=()=>{
+  const t=stream.getAudioTracks()[0];t.enabled=!t.enabled;
+  $('mute').textContent=t.enabled?'Silenciar meu mic':'Mic silenciado — reativar';
+  $('mute').className=t.enabled?'':'off';
+};
+$('vol').oninput=e=>$('remote').volume=e.target.value;
+$('out').onchange=e=>$('remote').setSinkId(e.target.value).catch(()=>say('Não consegui trocar a saída.'));
+onhashchange=()=>location.reload();
+</script>
+</body>
+</html>
