@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MeetLive</title>
+<link rel="icon" href="capa.png"><link rel="apple-touch-icon" href="capa.png">
+<meta property="og:title" content="MeetLive"><meta property="og:image" content="https://legalbolgames.site/capa.png">
 <style>
 :root{color-scheme:dark;--bg:#14213d;--card:#1f3158;--tx:#f5f7ff;--mut:#aebbe0;--go:#ffd23f;--off:#ff6b6b}
 *{box-sizing:border-box}
@@ -26,7 +28,8 @@ button.off{background:var(--off)}
 </head>
 <body>
 <main>
-<h1>MeetLive</h1>
+<img src="capa.png" alt="Personagem do MeetLive" style="display:block;width:160px;margin:0 auto">
+<h1 style="text-align:center">MeetLive</h1>
 <p>Sala de voz para duas pessoas. Usem fone de ouvido.</p>
 <div id="login">
   <label>Usuário<input type="text" id="usuario" autocomplete="username" autocapitalize="none"></label>
@@ -53,6 +56,7 @@ button.off{background:var(--off)}
   <label id="outL">Saída de som<select id="out"></select></label>
   <video id="tela" autoplay playsinline muted controls hidden style="width:100%;margin-top:10px;background:#000;border-radius:8px"></video>
   <button class="sec" id="share_tela">Transmitir minha tela</button>
+  <button class="sec" id="telinha">Abrir telinha para o OBS</button>
   <button id="mute">Silenciar meu mic</button>
   <button class="sec" onclick="location.href=location.pathname">Sair</button>
 </div>
@@ -90,9 +94,10 @@ async function lista(){
 }
 lista().catch(()=>{});
 
+const niveis={};
 function medir(s,el){
   const a=ctx.createAnalyser();a.fftSize=512;
-  ctx.createMediaStreamSource(s).connect(a);
+  ctx.createMediaStreamSource(s).connect(a);niveis[el]=a;
   const b=new Uint8Array(a.fftSize);
   (function f(){a.getByteTimeDomainData(b);
     let p=0;for(const v of b)p=Math.max(p,Math.abs(v-128));
@@ -185,6 +190,23 @@ $('share_tela').onclick=async()=>{
     Object.assign(p.encodings[0],{maxBitrate:BITRATE_TELA,maxFramerate:60,scaleResolutionDownBy:1});
     p.degradationPreference='balanced';
     sd.setParameters(p).catch(()=>{});
+  });
+};
+
+// Telinha: janela separada com o personagem reagindo à voz
+$('telinha').onclick=()=>{
+  const w=window.open('','telinha','popup,width=420,height=460');
+  if(!w)return say('Libere pop-ups para abrir a telinha.');
+  const d=w.document;
+  d.open();d.write('<!doctype html><title>Telinha MeetLive</title><body style="margin:0;height:100vh;display:grid;place-items:center;overflow:hidden;background:#ff00ff"><img style="width:80vmin" src="'+new URL('capa.png',location.href).href+'">');d.close();
+  const img=d.querySelector('img'),b=new Uint8Array(512);
+  let quem='m2',ate=0;
+  d.body.onclick=()=>{quem=quem==='m2'?'m1':'m2';d.title='Telinha: '+(quem==='m2'?'voz dela':'minha voz')};
+  w.requestAnimationFrame(function f(t){
+    const a=niveis[quem];
+    if(a){a.getByteTimeDomainData(b);let p=0;for(const v of b)p=Math.max(p,Math.abs(v-128));if(p>8)ate=t+200}
+    img.style.transform=t<ate?'translateY(-'+(2+2*Math.abs(Math.sin(t/90)))+'vmin) scale(1.05)':'none';
+    w.requestAnimationFrame(f);
   });
 };
 
