@@ -153,8 +153,8 @@ $('out').onchange=e=>$('remote').setSinkId(e.target.value).catch(()=>say('Não c
 onhashchange=()=>location.reload();
 
 // Login: preencha as duas linhas abaixo
-const SUPABASE_URL='COLE_A_URL_AQUI';
-const SUPABASE_KEY='COLE_A_CHAVE_PUBLICAVEL_AQUI';
+const SUPABASE_URL='https://bxglxebgtrsictdhhgit.supabase.co';
+const SUPABASE_KEY='sb_publishable_C-VaQg1JC5RPxZl-vqMvSQ_31Lr1cX7';
 const mostrar=ok=>{$('login').hidden=ok;$('app').hidden=!ok};
 try{mostrar(sessionStorage.getItem('logado')==='1')}catch(e){}
 $('entrar').onclick=async()=>{
